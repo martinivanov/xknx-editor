@@ -104,6 +104,7 @@ class _Manager:
     ("scope", "expected"),
     [
         (DownloadScope.FULL, _WIDE),
+        (DownloadScope.APPLICATION, _WIDE),
         (DownloadScope.GROUP_COMMUNICATION, _WIDE),
         (DownloadScope.PARAMETERS, _NARROW),
     ],
