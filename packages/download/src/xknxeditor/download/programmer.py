@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from binascii import crc_hqx
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, TypeVar
@@ -1255,20 +1256,47 @@ class DeviceProgrammer:
         return property_width(response.type_), response.max_count
 
     async def read_association_table_wide(self) -> bool | None:
-        """Whether the association table holds two octets per TSAP and ASAP.
-
-        A System B Group Object Association Table is format 0 (one octet each,
-        PDT_GENERIC_02) or format 1 (two octets each, PDT_GENERIC_04); the device
-        tells which through the description of its PID_TABLE (KNX 3/5/1 4.17.5.2.5).
-        ``None`` when the device does not tell.
-        """
+        """Prefer the CRC-checked loaded System B table over PID_TABLE hints."""
+        index = await self.locate_object(ASSOCIATION_TABLE_OBJECT_TYPE)
+        state = await self.read_load_state(index)
         try:
-            index = await self.locate_object(ASSOCIATION_TABLE_OBJECT_TYPE)
             width = await self.read_property_element_size(index, PID_TABLE)
         except (DownloadError, ManagementConnectionError) as exc:
-            logger.debug("association table format not readable: %s", exc)
-            return None
-        return {2: False, 4: True}.get(width)
+            logger.debug("association table description unavailable: %s", exc)
+            width = 0
+        hint = {2: False, 4: True}.get(width)
+        if state is load_state.LoadState.UNLOADED:
+            return hint
+        if state is not load_state.LoadState.LOADED:
+            raise VerificationError(f"association table in state {state.name}")
+
+        mcb = await self.read_property(index, ResourceGenericPropertyId.PID_MCB_TABLE)
+        if len(mcb) != 8 or mcb[4] & 1:
+            raise VerificationError("missing or unprotected association table MCB")
+        size = int.from_bytes(mcb[:4], "big")
+        base = await self.read_table_reference(index)
+        header = await self.read_memory(base, 2)
+        count = int.from_bytes(header, "big")
+        if len(header) != 2 or size not in (2 + 2 * count, 2 + 4 * count):
+            raise VerificationError(
+                f"association table size {size} inconsistent with {count} entries"
+            )
+        data = header
+        if count:
+            data += await self.read_memory(base + 2, size - 2)
+        # System B table readbacks use the FFFF seed, unlike segment_crc.
+        if len(data) != size or crc_hqx(data, 0xFFFF) != int.from_bytes(mcb[6:], "big"):
+            raise VerificationError("association table length or CRC mismatch")
+        if not count:
+            return hint
+        wide = size == 2 + 4 * count
+        if hint is not None and hint != wide:
+            logger.warning(
+                "PID_TABLE reports %d bytes per association, loaded table uses %d",
+                width,
+                4 if wide else 2,
+            )
+        return wide
 
     async def write_property(
         self,

@@ -432,13 +432,10 @@ async def _device_association_format(
     try:
         connection = await manager.open()
         wide = await DeviceProgrammer(connection).read_association_table_wide()
-    except (ManagementConnectionError, DownloadError) as exc:
-        logger.debug("download: association table format not readable: %s", exc)
-        return image
     finally:
         await manager.close()
     if wide is None:
-        return image
+        raise ImageError("cannot determine System B association table width")
     logger.debug("download: device association table format %d", 1 if wide else 0)
     return image.with_association_table_format(wide)
 
@@ -476,7 +473,7 @@ async def _check_prepared_association_format(
         wide = await programmer.read_association_table_wide()
     finally:
         await manager.close()
-    if wide is not None and wide != prepared.association_wide:
+    if wide is None or wide != prepared.association_wide:
         raise ImageError("device association format differs from the prepared image")
 
 

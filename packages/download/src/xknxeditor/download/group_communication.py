@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from xknx.profile.const import ResourceObjectType
+
 from xknxeditor.namespaces.intermediate.ld_ctrl_load_completed_t import (
     LdCtrlLoadCompleted,
 )
@@ -150,6 +152,8 @@ def materialize_group_communication_controls(
             if (target, LdCtrlWriteRelMem) not in sized:
                 sized.add((target, LdCtrlWriteRelMem))
                 control = replace(control, size=len(segment.data))
+            if target == ResourceObjectType.OBJECT_ASSOCIATION_TABLE:
+                control = replace(control, verify=True)
         else:
             valid = phase == "written"
             next_phase = "completed"

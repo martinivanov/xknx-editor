@@ -388,3 +388,21 @@ async def test_runner_logs_resolved_table_target(caplog) -> None:
         await runner.run()
     assert "control=(2, 6) kind=LdCtrlLoad target-index=1 target-type=1" in caplog.text
     assert "event=01000000000000000000 expected=LOADING" in caplog.text
+
+
+def test_association_write_verifies_the_full_adapted_table() -> None:
+    controls = materialize_group_communication_controls(
+        _image(RelativeSegment(2, bytes(78))),
+        [
+            LdCtrlUnload(lsm_idx=2),
+            LdCtrlLoad(lsm_idx=2),
+            LdCtrlRelSegment(lsm_idx=2, size=40, mode=0, fill=0),
+            LdCtrlWriteRelMem(obj_idx=2, offset=0, size=40, verify=False),
+            LdCtrlLoadCompleted(lsm_idx=2),
+        ],
+        MAPPING,
+    )
+    assert all(c.size == 78 for c in controls if isinstance(c, LdCtrlRelSegment))
+    (write,) = [c for c in controls if isinstance(c, LdCtrlWriteRelMem)]
+    assert write.size == 78
+    assert write.verify
